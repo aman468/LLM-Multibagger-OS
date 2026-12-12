@@ -106,9 +106,10 @@ def update_index(wiki_dir: str, symbol: str, company_name: str, verdict: str, ra
         ] + [l for l in lines if l.startswith("|") and "Symbol" not in l]
 
     date = datetime.now().strftime("%Y-%m-%d")
-    market_cap = ratios.get("Market Cap", ratios.get("Mkt Cap", "-"))
-    roce = ratios.get("ROCE %", ratios.get("Return on capital employed", "-"))
-    pe = ratios.get("Stock P/E", ratios.get("P/E", "-"))
+    # Keys match the labels in Screener.in's top-ratios panel; values can be blank
+    market_cap = ratios.get("Market Cap") or "-"
+    roce = ratios.get("ROCE") or "-"
+    pe = ratios.get("Stock P/E") or "-"
     entry = f"| [[{symbol.upper()}/thesis|{symbol.upper()}]] | {company_name} | {date} | {market_cap} | {roce} | {pe} | {verdict} |"
 
     # Find table end and append

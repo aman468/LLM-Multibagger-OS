@@ -173,8 +173,8 @@ class ScreenerClient:
         for tr in soup.select("#shareholding tr"):
             cells = tr.find_all("td")
             if cells and "promoter" in cells[0].get_text(strip=True).lower():
-                # cells[1] = most recent quarter (Screener shows newest first after the label)
-                recent = cells[1].get_text(strip=True) if len(cells) > 1 else "-"
+                # Quarters run oldest → newest, so the last cell is the most recent
+                recent = cells[-1].get_text(strip=True) if len(cells) > 1 else "-"
                 result["Promoter %"] = recent
                 break
 
@@ -214,15 +214,28 @@ class ScreenerClient:
         return enriched
 
     def get_company_data(self, symbol: str) -> dict:
-        """Fetch full company data from Screener.in for a given symbol."""
-        url = f"{BASE_URL}/company/{symbol}/consolidated/"
-        resp = self.session.get(url, timeout=20)
-        # Fall back to standalone if consolidated not available
-        if resp.status_code == 404:
-            url = f"{BASE_URL}/company/{symbol}/"
-            resp = self.session.get(url, timeout=20)
+        """Fetch full company data from Screener.in for a given symbol.
+
+        Prefers consolidated figures. Companies that don't (or no longer) report them still
+        get a 200 page, with blank ratios or ones computed from years-old results. A blank
+        ROCE marks both cases, so use the standalone page when it has one.
+        """
+        resp = self.session.get(f"{BASE_URL}/company/{symbol}/consolidated/", timeout=20)
+        consolidated = None
+        if resp.status_code != 404:
+            resp.raise_for_status()
+            consolidated = self._parse_company_page(resp.text, symbol)
+            if consolidated["ratios"].get("ROCE"):
+                return consolidated
+
+        resp = self.session.get(f"{BASE_URL}/company/{symbol}/", timeout=20)
+        if consolidated and not resp.ok:
+            return consolidated
         resp.raise_for_status()
-        return self._parse_company_page(resp.text, symbol)
+        standalone = self._parse_company_page(resp.text, symbol)
+        if consolidated and not standalone["ratios"].get("ROCE"):
+            return consolidated
+        return standalone
 
     def _parse_company_page(self, html: str, symbol: str) -> dict:
         soup = BeautifulSoup(html, "lxml")
@@ -238,9 +251,10 @@ class ScreenerClient:
         data["ratios"] = {}
         for li in soup.select("#top-ratios li"):
             name_el = li.find("span", {"class": "name"})
-            value_el = li.find("span", {"class": "number"})
-            if name_el and value_el:
-                data["ratios"][name_el.get_text(strip=True)] = value_el.get_text(strip=True)
+            # "High / Low" holds two numbers; every other ratio holds one
+            values = [el.get_text(strip=True) for el in li.find_all("span", {"class": "number"})]
+            if name_el and values:
+                data["ratios"][name_el.get_text(strip=True)] = " / ".join(v for v in values if v)
 
         # About / description
         about = soup.find("div", {"class": lambda c: c and "company-profile" in c if c else False})
